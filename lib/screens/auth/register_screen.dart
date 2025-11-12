@@ -1,14 +1,12 @@
-// lib/screens/auth/register_screen.dart
-
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/gestures.dart';
+import 'package:apk_gizi/config.dart';
 
 class RegisterScreen extends StatefulWidget {
-  const RegisterScreen({Key? key}) : super(key: key);
+  const RegisterScreen({super.key});
 
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
@@ -21,9 +19,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final confirmController = TextEditingController();
   bool isLoading = false;
 
-  // Ganti sesuai base URL backend-mu
-  static const String baseUrl = 'http://10.0.2.2:8000';
-
   Future<void> handleRegister() async {
     final name = nameController.text.trim();
     final email = emailController.text.trim();
@@ -31,12 +26,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final confirm = confirmController.text;
 
     if ([name, email, password, confirm].any((e) => e.isEmpty)) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Semua kolom harus diisi')),
       );
       return;
     }
     if (password != confirm) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Password tidak sama')),
       );
@@ -44,32 +41,47 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
 
     setState(() => isLoading = true);
-    final response = await http.post(
-      Uri.parse('$baseUrl/api/register'),
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-      body: jsonEncode({
-        'name': name,
-        'email': email,
-        'password': password,
-        'password_confirmation': confirm,
-      }),
-    );
-    setState(() => isLoading = false);
-
-    if (response.statusCode == 201) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Registrasi berhasil, silakan login')),
+    try {
+      final response = await http.post(
+        Uri.parse('${Config.baseUrl}/api/auth/register'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: jsonEncode({
+          'name': name,
+          'email': email,
+          'password': password,
+          'password_confirmation': confirm,
+        }),
       );
+
+      setState(() => isLoading = false);
+
+      if (response.statusCode == 201) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Registrasi berhasil, silakan login')),
+        );
+        context.go('/login');
+      } else {
+        if (!mounted) return;
+        final body = jsonDecode(response.body);
+        final errors = body['errors'] ?? {};
+        String msg = body['message'] ?? 'Registrasi gagal (${response.statusCode})';
+        if (errors.isNotEmpty) {
+          msg = errors.values.first.join(', ');
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg)),
+        );
+      }
+    } catch (e) {
+      setState(() => isLoading = false);
+      debugPrint('Register error: $e');
       if (!mounted) return;
-      context.go('/login');
-    } else {
-      final body = jsonDecode(response.body);
-      final msg = body['message'] ?? 'Registrasi gagal (${response.statusCode})';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg)),
+        SnackBar(content: Text('Gagal terhubung ke server: $e')),
       );
     }
   }
@@ -83,7 +95,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           child: Column(
             children: [
               const SizedBox(height: 50),
-              Image.asset('assets/images/login logo.png', height: 150),
+              Image.asset('assets/images/login.png', height: 150),
               const SizedBox(height: 30),
               TextField(
                 controller: nameController,
@@ -128,7 +140,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     backgroundColor: Colors.orange,
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(24)),
+                      borderRadius: BorderRadius.circular(24),
+                    ),
                   ),
                   child: isLoading
                       ? const CircularProgressIndicator(color: Colors.white)

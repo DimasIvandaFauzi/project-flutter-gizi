@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:apk_gizi/screens/hasil/hasil_screen.dart';
-import 'package:apk_gizi/data/models/user_data.dart'; // Tambahkan impor ini
+import 'package:http/http.dart' as http;
+import 'package:apk_gizi/data/models/user_data.dart';
+import 'package:apk_gizi/services/auth_service.dart';
 
 class BiodataScreen extends StatefulWidget {
   const BiodataScreen({super.key});
@@ -15,10 +18,6 @@ class BiodataScreen extends StatefulWidget {
 class _BiodataScreenState extends State<BiodataScreen>
     with SingleTickerProviderStateMixin {
   int _currentStep = 0;
-
-  // Step 0: nama individu
-  final _nameController = TextEditingController();
-  final FocusNode _nameFocus = FocusNode();
 
   // Step 1: gender
   bool _isMale = true;
@@ -31,9 +30,9 @@ class _BiodataScreenState extends State<BiodataScreen>
   // Step 3: aktivitas
   final List<String> _activityLevels = ['Rendah', 'Sedang', 'Tinggi'];
   final List<String> _activityDescriptions = [
-    'Jarang olahraga (<2 jam/minggu)',
-    'Aktivitas sedang (2-4 jam/minggu)',
-    'Aktivitas tinggi (>4 jam/minggu)'
+    'Jarang olahraga (<2 jam/hari)',
+    'Aktivitas sedang (2-4 jam/hari)',
+    'Aktivitas tinggi (>4 jam/hari)'
   ];
   final List<IconData> _activityIcons = [
     Icons.airline_seat_recline_normal,
@@ -60,9 +59,6 @@ class _BiodataScreenState extends State<BiodataScreen>
   ];
   String _selectedGoal = 'Menjaga Berat Badan';
 
-  // Kalkulasi
-  double? _bmi;
-
   // Tip harian
   final List<String> _tips = [
     "Minum 8 gelas air setiap hari",
@@ -84,6 +80,9 @@ class _BiodataScreenState extends State<BiodataScreen>
   late final AnimationController _waveController;
   final PageController _pageController = PageController();
 
+  // Base URL
+  final String _baseUrl = 'http://127.0.0.1:8000/api';
+
   @override
   void initState() {
     super.initState();
@@ -97,18 +96,12 @@ class _BiodataScreenState extends State<BiodataScreen>
   @override
   void dispose() {
     _waveController.dispose();
-    _nameController.dispose();
-    _nameFocus.dispose();
     _pageController.dispose();
     super.dispose();
   }
 
   void _next() {
-    if (_currentStep == 0 && _nameController.text.trim().isEmpty) {
-      _showErrorSnackBar('Masukkan nama');
-      return;
-    }
-    if (_currentStep < 5) {
+    if (_currentStep < 4) {
       setState(() => _currentStep++);
       _pageController.animateToPage(
         _currentStep,
@@ -172,53 +165,57 @@ class _BiodataScreenState extends State<BiodataScreen>
       );
   }
 
-  void _calculateAndGo() {
-    setState(() => _bmi = null);
+  Future<void> _calculateAndGo() async {
+  final url = Uri.parse('http://127.0.0.1:8000/api/calculate');
+  final token = await AuthService.instance.getToken();
 
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const Center(
-        child: CircularProgressIndicator(),
-      ),
-    );
+  final response = await http.post(
+    url,
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'Authorization': 'Bearer $token',
+    },
+    body: jsonEncode({
+      'gender': _isMale ? 'Laki-laki' : 'Perempuan',
+        'age': _age,
+        'weight': _weight,
+        'height': _height,
+        'activity': _selectedActivity,
+        'goal': _selectedGoal,
+    }),
+  );
 
-    Timer(const Duration(milliseconds: 1500), () {
-      final h = _height / 100;
-      final val = _weight / (h * h);
-      setState(() => _bmi = double.parse(val.toStringAsFixed(1)));
-
-      Navigator.of(context).pop();
-
-      final userData = UserData(
-        bmi: _bmi ?? 0.0,
-        statusBmi: _bmiStatus,
-        gender: _isMale ? 'Laki-laki' : 'Perempuan',
-        age: _age,
-        weight: _weight,
-        height: _height,
-        activity: _selectedActivity,
-        goal: _selectedGoal,
+  if (response.statusCode == 200) {
+    final jsonResponse = jsonDecode(response.body);
+    if (jsonResponse['data'] != null) {
+      final userData = UserData.fromMap(jsonResponse['data']);
+      if (mounted) {
+        context.push('/hasil', extra: userData);
+      }
+    } else {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Gagal memproses data dari server')),
+        );
+      }
+    }
+  } else {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal menghitung: ${response.statusCode}')),
       );
-      context.push('/hasil', extra: userData);
-    });
+    }
   }
-
-  String get _bmiStatus {
-    if (_bmi == null) return '';
-    if (_bmi! < 18.5) return 'Kekurangan Berat Badan';
-    if (_bmi! < 25) return 'Normal';
-    if (_bmi! < 30) return 'Kelebihan Berat Badan';
-    return 'Obesitas';
-  }
+} 
 
   @override
   Widget build(BuildContext context) {
-    const totalSteps = 6;
+    const totalSteps = 5;
     final progress = (_currentStep + 1) / totalSteps;
 
     return PopScope(
-      onPopInvoked: (didPop) async {
+      onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
         await _onPop();
       },
@@ -227,7 +224,6 @@ class _BiodataScreenState extends State<BiodataScreen>
         body: SafeArea(
           child: Column(
             children: [
-              // Header Section
               Container(
                 height: 180,
                 decoration: BoxDecoration(
@@ -314,8 +310,6 @@ class _BiodataScreenState extends State<BiodataScreen>
                   ],
                 ),
               ),
-
-              // Progress Indicator
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 child: Column(
@@ -323,12 +317,11 @@ class _BiodataScreenState extends State<BiodataScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        _buildStepButton(Icons.person, 0, 'Profil'),
-                        _buildStepButton(Icons.male, 1, 'Gender'),
-                        _buildStepButton(Icons.straighten, 2, 'Ukuran'),
-                        _buildStepButton(Icons.fitness_center, 3, 'Aktivitas'),
-                        _buildStepButton(Icons.flag, 4, 'Tujuan'),
-                        _buildStepButton(Icons.check_circle, 5, 'Review'),
+                        _buildStepButton(Icons.male, 0, 'Gender'),
+                        _buildStepButton(Icons.straighten, 1, 'Ukuran'),
+                        _buildStepButton(Icons.fitness_center, 2, 'Aktivitas'),
+                        _buildStepButton(Icons.flag, 3, 'Tujuan'),
+                        _buildStepButton(Icons.check_circle, 4, 'Review'),
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -374,14 +367,11 @@ class _BiodataScreenState extends State<BiodataScreen>
                   ],
                 ),
               ),
-
-              // Form Content
               Expanded(
                 child: PageView(
                   controller: _pageController,
                   physics: const NeverScrollableScrollPhysics(),
                   children: [
-                    _buildNameStep(),
                     _buildGenderStep(),
                     _buildMeasurementsStep(),
                     _buildActivityStep(),
@@ -390,8 +380,6 @@ class _BiodataScreenState extends State<BiodataScreen>
                   ],
                 ),
               ),
-
-              // Navigation Buttons
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Row(
@@ -417,11 +405,11 @@ class _BiodataScreenState extends State<BiodataScreen>
                       flex: 3,
                       child: ElevatedButton.icon(
                         icon: Icon(
-                          _currentStep == 5 ? Icons.check : Icons.arrow_forward,
+                          _currentStep == 4 ? Icons.check : Icons.arrow_forward,
                           color: Colors.white,
                         ),
                         label: Text(
-                          _currentStep == 5 ? 'Hitung' : 'Lanjut',
+                          _currentStep == 4 ? 'Hitung' : 'Lanjut',
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.bold,
@@ -470,8 +458,8 @@ class _BiodataScreenState extends State<BiodataScreen>
               color: isCurrent
                   ? _primaryColor
                   : isActive
-                  ? _secondaryColor.withOpacity(0.7)
-                  : Colors.grey.withOpacity(0.2),
+                      ? _secondaryColor.withOpacity(0.7)
+                      : Colors.grey.withOpacity(0.2),
               shape: BoxShape.circle,
             ),
             child: Icon(
@@ -492,76 +480,6 @@ class _BiodataScreenState extends State<BiodataScreen>
                 ),
               ),
             ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildNameStep() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Masukkan Nama Anda',
-            style: TextStyle(
-              color: _primaryColor,
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Nama akan digunakan untuk personalisasi hasil',
-            style: TextStyle(
-              color: Colors.grey.shade600,
-              fontSize: 14,
-            ),
-          ),
-          const SizedBox(height: 20),
-          TextField(
-            controller: _nameController,
-            focusNode: _nameFocus,
-            onTap: () => _nameFocus.requestFocus(),
-            decoration: InputDecoration(
-              labelText: 'Nama Lengkap',
-              hintText: 'Contoh: Budi Santoso',
-              prefixIcon: const Icon(Icons.person),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: _primaryColor, width: 2),
-              ),
-              filled: true,
-              fillColor: Colors.grey.shade100,
-            ),
-            textInputAction: TextInputAction.next,
-            onSubmitted: (_) => _next(),
-          ),
-          const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.blue.shade50,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.blue.shade100),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.info_outline, color: Colors.blue.shade700),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Data yang Anda masukkan akan digunakan untuk menghitung kebutuhan gizi harian.',
-                    style: TextStyle(color: Colors.blue.shade700),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );
@@ -821,7 +739,7 @@ class _BiodataScreenState extends State<BiodataScreen>
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              '${(_weight / (_height / 100 * _height / 100)).toStringAsFixed(1)}',
+                              (_weight / (_height / 100 * _height / 100)).toStringAsFixed(1),
                               style: const TextStyle(
                                 fontSize: 20,
                                 fontWeight: FontWeight.bold,
@@ -1190,13 +1108,6 @@ class _BiodataScreenState extends State<BiodataScreen>
               padding: const EdgeInsets.all(16),
               child: Column(
                 children: [
-                  _buildReviewItem(
-                    icon: Icons.person,
-                    title: 'Nama',
-                    value: _nameController.text.isEmpty ? '-' : _nameController.text,
-                    color: Colors.purple,
-                  ),
-                  const Divider(),
                   _buildReviewItem(
                     icon: _isMale ? Icons.male : Icons.female,
                     title: 'Gender',

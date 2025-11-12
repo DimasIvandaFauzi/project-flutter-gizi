@@ -20,6 +20,8 @@ dependencies:
   percent_indicator: ^4.2.2
   fl_chart: ^0.68.0
   http: ^1.2.0
+  universal_html: ^2.0.8
+  file_picker: ^6.0.0
   shared_preferences: ^2.2.2
   url_launcher: ^6.3.0
   # Tambahan untuk notifikasi push
@@ -32,6 +34,7 @@ dependencies:
   sqflite: ^2.3.3
   path_provider: ^2.1.4
   haptic_feedback: ^0.5.1+1
+  provider: ^6.1.5
 
 dev_dependencies:
   flutter_test:

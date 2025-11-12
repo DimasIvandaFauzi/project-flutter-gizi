@@ -7,11 +7,12 @@ class AuthService extends ChangeNotifier {
 
   String? token;
 
-  Future<void> loadToken() async {
+  Future<String?> getToken() async {
     final prefs = await SharedPreferences.getInstance();
     token = prefs.getString('auth_token');
     debugPrint('AuthService: Loaded token: $token');
     notifyListeners();
+    return token;
   }
 
   Future<void> saveToken(String newToken) async {

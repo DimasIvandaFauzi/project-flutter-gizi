@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,7 +20,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
-  static const _baseUrl = 'http://10.0.2.2:8000/api';
+  static const _baseUrl = 'http://127.0.0.1:8000/api';
 
   String? _userName;
   String _todayTip = '';
@@ -105,22 +106,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final random = Random();
     for (int i = 0; i < _floatingIcons.length; i++) {
       _floatingIconsOffsets.add(Offset(
-        random.nextDouble() * 300 - 150,
         random.nextDouble() * 200 - 100,
+        random.nextDouble() * 150 - 75,
       ));
 
-      final begin = random.nextDouble() * 0.3;
-      final end = begin + 1.0;
-
       _floatingIconsAnimations.add(
-        Tween<double>(begin: begin, end: end).animate(
-          CurvedAnimation(
-            parent: _floatingIconsController,
-            curve: Interval(
-              begin,
-              end > 1.0 ? 1.0 : end,
-              curve: Curves.easeInOutSine,
-            ),
+        CurvedAnimation(
+          parent: _floatingIconsController,
+          curve: Interval(
+            i / _floatingIcons.length,
+            (i + 1) / _floatingIcons.length,
+            curve: Curves.easeInOutSine,
           ),
         ),
       );
@@ -143,7 +139,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final token = prefs.getString('auth_token');
     if (token == null) {
       await AuthService.instance.clear();
+      if (mounted) {
+        context.go('/login');
+      }
       return;
+    }
+    if (kDebugMode) {
+      debugPrint('Token: $token');
     }
     await Future.wait([
       _loadProfile(token),
@@ -152,37 +154,91 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Future<void> _loadProfile(String token) async {
-    final res = await http.get(
-      Uri.parse('$_baseUrl/user'),
-      headers: {
-        'Accept': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-    );
-    if (res.statusCode == 200) {
-      final data = jsonDecode(res.body) as Map<String, dynamic>;
-      if (!mounted) return;
-      setState(() {
-        _userName = data['name'] as String?;
-        _loadingProfile = false;
-      });
-    } else {
-      await AuthService.instance.clear();
+    try {
+      final res = await http.get(
+        Uri.parse('$_baseUrl/users/me'),
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      );
+      if (kDebugMode) {
+        debugPrint('Profile response: ${res.statusCode}, ${res.body}');
+      }
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        if (!mounted) return;
+        setState(() {
+          _userName = data['name'] as String?;
+          _loadingProfile = false;
+        });
+      } else {
+        await AuthService.instance.clear();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Sesi tidak valid: ${res.statusCode}. Silakan login kembali.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          context.go('/login');
+        }
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Profile error: $e');
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal memuat profil: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        await AuthService.instance.clear();
+        context.go('/login');
+      }
     }
   }
 
   Future<void> _loadJadwalCount(String token) async {
-    final res = await http.get(
-      Uri.parse('$_baseUrl/jadwal-makan'),
-      headers: {
-        'Accept': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-    );
-    if (res.statusCode == 200) {
-      final list = jsonDecode(res.body) as List<dynamic>;
-      if (!mounted) return;
-      setState(() => _jadwalCount = list.length);
+    try {
+      final res = await http.get(
+        Uri.parse('$_baseUrl/schedules'),
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      );
+      if (kDebugMode) {
+        debugPrint('Schedules response: ${res.statusCode}, ${res.body}');
+      }
+      if (res.statusCode == 200) {
+        final list = jsonDecode(res.body) as List<dynamic>;
+        if (!mounted) return;
+        setState(() => _jadwalCount = list.length);
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Gagal memuat jumlah jadwal: ${res.statusCode}'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Schedules error: $e');
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal memuat jumlah jadwal: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
     }
   }
 
@@ -215,24 +271,45 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
     if (shouldLogout != true) return;
 
-    await AuthService.instance.clear();
-
-    http.post(Uri.parse('$_baseUrl/logout'),
-        headers: {'Accept': 'application/json'}).then((res) {
-      debugPrint('▶️ Logout status: ${res.statusCode}');
-      debugPrint('▶️ Logout body: ${res.body}');
-    }).catchError((e) {
-      debugPrint('▶️ Logout error: $e');
-    });
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Logout berhasil'),
-        backgroundColor: Colors.green,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('auth_token');
+      if (token != null) {
+        final res = await http.post(
+          Uri.parse('$_baseUrl/auth/logout'),
+          headers: {
+            'Accept': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+        );
+        if (kDebugMode) {
+          debugPrint('Logout response: ${res.statusCode}, ${res.body}');
+        }
+      }
+      await AuthService.instance.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Logout berhasil'),
+            backgroundColor: Colors.green,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        context.go('/login');
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('Logout error: $e');
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal logout: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
   }
 
   Widget _buildUserAvatar() {
@@ -251,7 +328,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 color: Colors.white,
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.1),
+                    color: Colors.black.withOpacity(0.1),
                     blurRadius: 8 + (4 * _avatarPulseController.value),
                     spreadRadius: 2,
                   ),
@@ -271,7 +348,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                               gradient: SweepGradient(
                                 colors: [
                                   _gradientColors[0],
-                                  _gradientColors[1].withValues(alpha: 0.5),
+                                  _gradientColors[1].withOpacity(0.5),
                                   _gradientColors[2],
                                 ],
                                 stops: const [0.0, 0.5, 1.0],
@@ -323,33 +400,33 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
-      body: SafeArea(
-        child: NotificationListener<ScrollNotification>(
-          onNotification: (scrollInfo) {
-            setState(() {
-              _scrollOffset = scrollInfo.metrics.pixels;
-            });
-            return false;
-          },
-          child: RefreshIndicator(
-            onRefresh: _checkAuthAndLoad,
-            color: _gradientColors[0],
-            child: CustomScrollView(
-              physics: const BouncingScrollPhysics(),
-              slivers: [
-                SliverAppBar(
-                  expandedHeight: 260.0,
-                  floating: false,
-                  pinned: true,
-                  backgroundColor: Colors.transparent,
-                  elevation: 0,
-                  flexibleSpace: FlexibleSpaceBar(
-                    background: Stack(
-                      fit: StackFit.expand,
-                      children: [
+   Widget build(BuildContext context) {
+     return Scaffold(
+       backgroundColor: const Color(0xFFF8F9FA),
+       body: SafeArea(
+         child: NotificationListener<ScrollNotification>(
+           onNotification: (scrollInfo) {
+             setState(() {
+               _scrollOffset = scrollInfo.metrics.pixels;
+             });
+             return false;
+           },
+           child: RefreshIndicator(
+             onRefresh: _checkAuthAndLoad,
+             color: _gradientColors[0],
+             child: CustomScrollView(
+               physics: const BouncingScrollPhysics(),
+               slivers: [
+                 SliverAppBar(
+                   expandedHeight: 260.0,
+                   floating: false,
+                   pinned: true,
+                   backgroundColor: Colors.transparent,
+                   elevation: 0,
+                   flexibleSpace: FlexibleSpaceBar(
+                     background: Stack(
+                       fit: StackFit.expand,
+                       children: [
                         AnimatedBuilder(
                           animation: _waveController,
                           builder: (context, child) {
@@ -376,9 +453,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                     shape: BoxShape.circle,
                                     gradient: RadialGradient(
                                       colors: [
-                                        _gradientColors[0].withValues(alpha: 0.0),
-                                        _gradientColors[1].withValues(alpha: 0.3),
-                                        _gradientColors[2].withValues(alpha: 0.0),
+                                        _gradientColors[0].withOpacity(0.0),
+                                        _gradientColors[1].withOpacity(0.3),
+                                        _gradientColors[2].withOpacity(0.0),
                                       ],
                                       stops: const [0.7, 0.8, 1.0],
                                     ),
@@ -396,12 +473,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                 final animation = _floatingIconsAnimations[index];
                                 final offset = _floatingIconsOffsets[index];
 
-                                final dx = sin(animation.value * pi * 2) * 40 +
-                                    cos(animation.value * pi) * 20 +
-                                    offset.dx;
-                                final dy = cos(animation.value * pi * 2) * 30 +
-                                    sin(animation.value * pi) * 15 +
-                                    offset.dy;
+                                final dx = sin(animation.value * 2 * pi) * 30 + offset.dx;
+                                final dy = cos(animation.value * 2 * pi) * 20 + offset.dy;
 
                                 return Positioned(
                                   left: MediaQuery.of(context).size.width / 2 + dx,
@@ -414,13 +487,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                       });
                                     },
                                     child: Opacity(
-                                      opacity: 0.3 + (animation.value * 0.4),
+                                      opacity: 0.5 + (animation.value * 0.3),
                                       child: Transform.rotate(
                                         angle: animation.value * pi,
                                         child: FaIcon(
                                           _floatingIcons[index],
-                                          color: Colors.white.withValues(alpha: 0.7),
-                                          size: 16 + (animation.value * 8),
+                                          color: Colors.white.withOpacity(0.8),
+                                          size: 18 + (animation.value * 6),
                                         ),
                                       ),
                                     ),
@@ -431,91 +504,91 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                           },
                         ),
                         SafeArea(
-                          child: Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                _buildUserAvatar(),
-                                const SizedBox(height: 12),
-                                AnimatedBuilder(
-                                  animation: _textFadeController,
-                                  builder: (context, child) {
-                                    return Opacity(
-                                      opacity: _textFadeController.value,
-                                      child: Transform.translate(
-                                        offset: Offset(0, 20 * (1 - _textFadeController.value)),
-                                        child: AnimatedSwitcher(
-                                          duration: const Duration(milliseconds: 500),
-                                          child: _loadingProfile
-                                              ? const Text(
-                                                  '...',
-                                                  key: ValueKey('loading'),
-                                                  style: TextStyle(
-                                                    fontSize: 24,
-                                                    fontWeight: FontWeight.bold,
-                                                    color: Colors.white,
-                                                  ),
-                                                )
-                                              : Text(
-                                                  'Hallo, ${_userName ?? 'User'}!',
-                                                  key: ValueKey('greeting'),
-                                                  style: GoogleFonts.poppins(
-                                                    fontSize: 24,
-                                                    fontWeight: FontWeight.bold,
-                                                    color: Colors.white,
-                                                  ),
-                                                ),
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                                const SizedBox(height: 6),
-                                AnimatedBuilder(
-                                  animation: _textFadeController,
-                                  builder: (context, child) {
-                                    return Opacity(
-                                      opacity: _textFadeController.value,
-                                      child: Transform.translate(
-                                        offset: Offset(0, 20 * (1 - _textFadeController.value)),
-                                        child: ShaderMask(
-                                          shaderCallback: (bounds) => LinearGradient(
-                                            colors: [
-                                              Colors.white,
-                                              Colors.white.withValues(alpha: 0.8),
-                                            ],
-                                            begin: Alignment.topCenter,
-                                            end: Alignment.bottomCenter,
-                                          ).createShader(bounds),
-                                          child: Text(
-                                            'Selamat Datang Di NutriTracker',
-                                            style: GoogleFonts.poppins(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w500,
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  actions: [
-                    IconButton(
-                      icon: const Icon(Icons.logout, color: Colors.white),
-                      tooltip: 'Logout',
-                      onPressed: _logout,
-                    ),
-                  ],
-                ),
+                           child: Center(
+                             child: Column(
+                               mainAxisAlignment: MainAxisAlignment.center,
+                               crossAxisAlignment: CrossAxisAlignment.center,
+                               children: [
+                                 _buildUserAvatar(),
+                                 const SizedBox(height: 12),
+                                 AnimatedBuilder(
+                                   animation: _textFadeController,
+                                   builder: (context, child) {
+                                     return Opacity(
+                                       opacity: _textFadeController.value,
+                                       child: Transform.translate(
+                                         offset: Offset(0, 20 * (1 - _textFadeController.value)),
+                                         child: AnimatedSwitcher(
+                                           duration: const Duration(milliseconds: 500),
+                                           child: _loadingProfile
+                                               ? const Text(
+                                                   '...',
+                                                   key: ValueKey('loading'),
+                                                   style: TextStyle(
+                                                     fontSize: 24,
+                                                     fontWeight: FontWeight.bold,
+                                                     color: Colors.white,
+                                                   ),
+                                                 )
+                                               : Text(
+                                                   'Hallo, ${_userName ?? 'User'}!',
+                                                   key: ValueKey('greeting_${_userName ?? 'User'}'),
+                                                   style: GoogleFonts.poppins(
+                                                     fontSize: 24,
+                                                     fontWeight: FontWeight.bold,
+                                                     color: Colors.white,
+                                                   ),
+                                                 ),
+                                         ),
+                                       ),
+                                     );
+                                   },
+                                 ),
+                                 const SizedBox(height: 6),
+                                 AnimatedBuilder(
+                                   animation: _textFadeController,
+                                   builder: (context, child) {
+                                     return Opacity(
+                                       opacity: _textFadeController.value,
+                                       child: Transform.translate(
+                                         offset: Offset(0, 20 * (1 - _textFadeController.value)),
+                                         child: ShaderMask(
+                                           shaderCallback: (bounds) => LinearGradient(
+                                             colors: [
+                                               Colors.white,
+                                               Colors.white.withOpacity(0.8),
+                                             ],
+                                             begin: Alignment.topCenter,
+                                             end: Alignment.bottomCenter,
+                                           ).createShader(bounds),
+                                           child: Text(
+                                             'Selamat Datang Di NutriTracker',
+                                             style: GoogleFonts.poppins(
+                                               fontSize: 14,
+                                               fontWeight: FontWeight.w500,
+                                               color: Colors.white,
+                                             ),
+                                           ),
+                                         ),
+                                       ),
+                                     );
+                                   },
+                                 ),
+                               ],
+                             ),
+                           ),
+                         ),
+                       ],
+                     ),
+                   ),
+                   actions: [
+                     IconButton(
+                       icon: const Icon(Icons.logout, color: Colors.white),
+                       tooltip: 'Logout',
+                       onPressed: _logout,
+                     ),
+                   ],
+                 ),
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
@@ -550,7 +623,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                     child: Container(
                                       padding: const EdgeInsets.all(12),
                                       decoration: BoxDecoration(
-                                        color: _gradientColors[0].withValues(alpha: 0.1),
+                                        color: _gradientColors[0].withOpacity(0.1),
                                         borderRadius: BorderRadius.circular(12),
                                       ),
                                       child: ShaderMask(
@@ -724,15 +797,15 @@ class EnhancedMenuItem extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
-        splashColor: data.bgColor.withValues(alpha: 0.1),
-        highlightColor: data.bgColor.withValues(alpha: 0.05),
+        splashColor: data.bgColor.withOpacity(0.1),
+        highlightColor: data.bgColor.withOpacity(0.05),
         child: Ink(
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
             boxShadow: [
               BoxShadow(
-                color: data.bgColor.withValues(alpha: 0.15),
+                color: data.bgColor.withOpacity(0.15),
                 blurRadius: 8,
                 offset: const Offset(0, 4),
               ),
@@ -748,7 +821,7 @@ class EnhancedMenuItem extends StatelessWidget {
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: data.bgColor.withValues(alpha: 0.1),
+                        color: data.bgColor.withOpacity(0.1),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: FaIcon(
@@ -870,7 +943,7 @@ class WavePainter extends CustomPainter {
 
     final double waveHeight = 20.0;
     final wavePaint = Paint()
-      ..color = Colors.white.withValues(alpha: opacity)
+      ..color = Colors.white.withOpacity(opacity)
       ..style = PaintingStyle.fill;
 
     final path = Path();
@@ -891,5 +964,9 @@ class WavePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(WavePainter oldDelegate) => true;
+  bool shouldRepaint(WavePainter oldDelegate) {
+    return oldDelegate.animation.value != animation.value ||
+        oldDelegate.scrollOffset != scrollOffset ||
+        oldDelegate.gradientColors != gradientColors;
+  }
 }

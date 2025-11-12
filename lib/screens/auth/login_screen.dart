@@ -4,9 +4,10 @@ import 'package:flutter/gestures.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:apk_gizi/services/auth_service.dart';
+import 'package:apk_gizi/config.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({Key? key}) : super(key: key);
+  const LoginScreen({super.key});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -16,8 +17,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final emailController = TextEditingController();
   final passwordController = TextEditingController();
   bool isLoading = false;
-
-  static const String baseUrl = 'http://10.0.2.2:8000';
 
   Future<void> handleLogin() async {
     final email = emailController.text.trim();
@@ -32,33 +31,43 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     setState(() => isLoading = true);
-    final response = await http.post(
-      Uri.parse('$baseUrl/api/login'),
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-      body: jsonEncode({'email': email, 'password': password}),
-    );
-    setState(() => isLoading = false);
+    try {
+      final response = await http.post(
+        Uri.parse('${Config.baseUrl}/api/auth/login'), // Ubah ke /api/auth/login
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: jsonEncode({'email': email, 'password': password}),
+      );
 
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
+      setState(() => isLoading = false);
 
-      debugPrint('Response login: $data');
-      final token = data['access_token'] as String;
-      debugPrint('Access token: $token');
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        debugPrint('Response login: $data');
+        final token = data['token'] as String;
+        debugPrint('Token: $token');
 
-      await AuthService.instance.saveToken(token);
-      debugPrint('AuthService.token (in-memory): ${AuthService.instance.token}');
+        await AuthService.instance.saveToken(token);
+        debugPrint('AuthService.token: ${AuthService.instance.token}');
 
-      if (!mounted) return;
-    } else {
-      final body = jsonDecode(response.body);
-      final msg = body['message'] ?? 'Terjadi kesalahan (${response.statusCode})';
+        if (!mounted) return;
+        context.go('/home');
+      } else {
+        final body = jsonDecode(response.body);
+        final msg = body['message'] ?? 'Login gagal (${response.statusCode})';
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg)),
+        );
+      }
+    } catch (e) {
+      setState(() => isLoading = false);
+      debugPrint('Login error: $e');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg)),
+        SnackBar(content: Text('Gagal terhubung ke server: $e')),
       );
     }
   }
@@ -74,7 +83,7 @@ class _LoginScreenState extends State<LoginScreen> {
           child: Column(
             children: [
               const SizedBox(height: 30),
-              Image.asset('assets/images/login logo.png', height: 150),
+              Image.asset('assets/images/login.png', height: 150),
               const SizedBox(height: 40),
               TextField(
                 controller: emailController,
